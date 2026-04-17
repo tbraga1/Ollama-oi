@@ -1,0 +1,115 @@
+# docker-compose.yml
+# Stack Ollama endurecida p/ produção: Oracle Linux, 8 vCPU / 48 GB, CPU-only.
+# Serve UM ÚNICO modelo (default: qwen3.5:latest).
+#
+# Variáveis (veja .env.example):
+#   OLLAMA_IMAGE      -> tag exata da imagem. EM PRODUÇÃO pine a versão em .env
+#                        (ex.: OLLAMA_IMAGE=ollama/ollama:0.3.14). "latest" aqui
+#                        garante pull funcional em ambiente novo.
+#   OLLAMA_MODEL      -> tag do modelo na library (default: qwen3.5:latest)
+#   OLLAMA_BIND       -> IP de bind no host (default: 127.0.0.1 — use proxy TLS na frente)
+#   OLLAMA_PORT       -> porta publicada (default: 11434)
+#   OLLAMA_ORIGINS    -> CORS permitido (default: http://127.0.0.1)
+#   WEBUI_PORT        -> porta da Open WebUI (default: 3000)
+#   WEBUI_SECRET_KEY  -> secret obrigatório se profile webui ativo
+
+services:
+  ollama:
+    image: "${OLLAMA_IMAGE:-ollama/ollama:latest}"
+    container_name: ollama
+    restart: on-failure:5
+    ports:
+      # Bind local por padrão: expor publicamente SÓ via reverse proxy TLS.
+      - "${OLLAMA_BIND:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ./data/ollama:/root/.ollama
+    # ---- Limites determinísticos (8 vCPU / 48 GB host) --------------------
+    cpus: "8.0"
+    cpuset: "0-7"
+    mem_limit: 44g
+    memswap_limit: 44g           # == mem_limit -> desabilita swap do container
+    environment:
+      # ---- Single-model dedicated mode -----------------------------------
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_MAX_QUEUE: "256"
+
+      # ---- CPU tuning ----------------------------------------------------
+      OLLAMA_NUM_THREAD: "8"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_CONTEXT_LENGTH: "8192"
+
+      # ---- Observabilidade / privacidade ---------------------------------
+      # Expõe /metrics em formato Prometheus (versões >= 0.3.12).
+      OLLAMA_METRICS: "1"
+      OLLAMA_NOHISTORY: "1"
+      OLLAMA_DEBUG: "0"
+
+      # ---- Rede / CORS ---------------------------------------------------
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_ORIGINS: "${OLLAMA_ORIGINS:-http://127.0.0.1}"
+
+      # Modelo alvo (consumido pelo setup-ollama.sh para o "ollama pull").
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3.5:latest}"
+    # ---- Kernel do container --------------------------------------------
+    ulimits:
+      memlock: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    # shm ampliado ajuda alloc de tensores. Sem 'ipc: private' — o spec
+    # compose só aceita: none|host|shareable|service:X|container:X.
+    shm_size: "2g"
+    # Hardening básico.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Healthcheck usando o próprio binário 'ollama' (garantidamente presente
+    # na imagem). 'ollama list' retorna != 0 se o daemon não responde.
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+        compress: "true"
+
+  # -------------------------------------------------------------------------
+  # UI opcional. Ative com: docker compose --profile webui up -d
+  # -------------------------------------------------------------------------
+  open-webui:
+    image: "${WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:main}"
+    container_name: open-webui
+    profiles: ["webui"]
+    restart: on-failure:5
+    ports:
+      - "${OLLAMA_BIND:-127.0.0.1}:${WEBUI_PORT:-3000}:8080"
+    environment:
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      WEBUI_AUTH: "true"
+      DEFAULT_USER_ROLE: "pending"
+      ENABLE_SIGNUP: "false"
+      WEBUI_SECRET_KEY: "${WEBUI_SECRET_KEY:?defina WEBUI_SECRET_KEY em .env}"
+    volumes:
+      - ./data/open-webui:/app/backend/data
+    depends_on:
+      ollama:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+        compress: "true"
+
+networks:
+  default:
+    name: ollama-net

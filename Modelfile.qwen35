@@ -1,0 +1,31 @@
+# Modelfile.qwen35
+# Perfil customizado sobre qwen3.5 (library do Ollama).
+# Cria a tag local "qwen35-tuned" aplicando parâmetros otimizados para CPU
+# 8 vCPU / 48 GB. O FROM é reescrito pelo setup-ollama.sh conforme OLLAMA_MODEL.
+#
+# NOTA: não sobrescrevemos TEMPLATE/PARAMETER stop — são herdados do modelo base
+# (necessário para preservar o handling multimodal text+image do qwen3.5).
+
+FROM qwen3.5:latest
+
+# -------- Parâmetros de inferência (CPU 8c / 48 GB) -------------------------
+# Contexto 8k: sweet-spot latência × capacidade. Atenção é O(n^2) em CPU.
+PARAMETER num_ctx 8192
+# Threads = vCPUs dedicados ao container. Em host com hyperthreading,
+# reduzir para o número de cores FÍSICOS pode melhorar tokens/s.
+PARAMETER num_thread 8
+# num_batch alto reduz overhead do loop de prompt-processing em CPU.
+PARAMETER num_batch 512
+# Server sem GPU: força execução 100% CPU.
+PARAMETER num_gpu 0
+# Amostragem equilibrada para respostas técnicas e factuais.
+PARAMETER temperature 0.3
+PARAMETER top_p 0.9
+PARAMETER top_k 40
+PARAMETER repeat_penalty 1.1
+PARAMETER num_predict 1024
+# Mantém tokens iniciais residentes no cache entre chamadas.
+PARAMETER num_keep 24
+
+# -------- System prompt padrão ---------------------------------------------
+SYSTEM """You are Qwen3.5, a helpful, precise and factual assistant. Be concise, prefer structured answers when useful, and clearly state uncertainty. Follow user instructions literally unless they conflict with safety."""

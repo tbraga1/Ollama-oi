@@ -1,0 +1,12 @@
+# Dados dos containers (modelos baixados, banco da Open WebUI, etc.)
+data/
+
+# Arquivo de ambiente (contém segredos)
+.env
+.env.local
+*.env.bak
+
+# Artefatos locais
+*.log
+*.tmp
+.DS_Store
